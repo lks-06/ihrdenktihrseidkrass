@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, user-scalable=no" />
+<title>Parkour Spiel Schwer</title>
+<style>
+*{box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+html,body{margin:0;height:100%;overflow:hidden;font-family:Arial,sans-serif;background:#0d0d14}
+body{display:flex;justify-content:center;align-items:center}
+.game-wrapper{position:relative;width:100%;height:100%;max-width:900px;max-height:1600px;background:linear-gradient(#83aef0,#bfe0ff);overflow:hidden}
+.world{position:absolute;left:0;top:0;width:2200px;height:1800px;transform-origin:0 0}
+.platform{position:absolute;background:#8b6a3e;border:2px solid #6d512d}
+.player{position:absolute;width:26px;height:34px;background:#ff8a80;border:2px solid #c95b52;border-radius:5px;z-index:5}
+.coin{position:absolute;width:16px;height:16px;border-radius:50%;background:#ffd400;border:2px solid #d49b00;z-index:4}
+.goal{position:absolute;width:36px;height:44px;background:#20c95a;border:3px solid #128b3c;z-index:4}
+.obstacle{position:absolute;background:#ff3b30;border:2px solid #b4231a;z-index:4}
+.spike{position:absolute;width:0;height:0;border-left:10px solid transparent;border-right:10px solid transparent;border-bottom:24px solid #d7dbe0;filter:drop-shadow(0 0 1px #666);z-index:4}
+.bird{position:absolute;width:34px;height:20px;z-index:6;pointer-events:none}
+.bird::before,.bird::after{content:"";position:absolute;top:6px;width:16px;height:8px;border:3px solid #2f2f2f;border-color:#2f2f2f transparent transparent transparent;border-radius:50%}
+.bird::before{left:0;transform:rotate(-8deg)}
+.bird::after{right:0;transform:rotate(8deg)}
+.ladder{position:absolute;width:18px;background:#7f68d8;border-left:3px solid #5f49b2;border-right:3px solid #5f49b2;z-index:3}
+.ladder::before,.ladder::after{content:'';position:absolute;left:3px;right:3px;top:0;bottom:0;background:repeating-linear-gradient(to bottom, transparent 0 8px, #c9baff 8px 10px)}
+.hud{position:fixed;left:12px;top:12px;color:#fff;font-size:18px;z-index:20;text-shadow:0 2px 4px rgba(0,0,0,.5)}
+.start,.countdown,.game-over{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;z-index:30}
+.panel{background:rgba(0,0,0,.55);color:#fff;padding:20px;border-radius:16px;text-align:center;max-width:320px}
+.hidden{display:none}
+.controls{position:fixed;left:0;right:0;bottom:0;z-index:25;display:flex;justify-content:space-between;padding:12px 12px calc(12px + env(safe-area-inset-bottom)) 12px;pointer-events:none}
+.controls .side,.controls .jumpcol{display:flex;gap:10px;pointer-events:auto}
+.ctrl{width:70px;height:70px;border:none;border-radius:16px;background:rgba(0,0,0,.32);color:#fff;font-size:28px;font-weight:bold;backdrop-filter:blur(6px)}
+.ctrl:active{transform:scale(.96);background:rgba(0,0,0,.5)}
+.info{position:fixed;bottom:100px;left:50%;transform:translateX(-50%);z-index:20;color:#fff;background:rgba(0,0,0,.25);padding:6px 10px;border-radius:999px;font-size:13px}
+</style>
+</head>
+<body>
+<div class="game-wrapper" id="gameWrapper">
+  <div class="world" id="world"></div>
+</div>
+<div class="hud">
+  <div>Level: <span id="level">1</span>/6</div>
+  <div>Münzen: <span id="score">0</span></div>
+  <div>Noch zu sammeln: <span id="remaining">0</span></div>
+  <div>Leben: <span id="lives">3</span></div>
+</div>
+<div class="info" id="info">Sammle alle Münzen und erreiche dann das Ziel</div>
+<div class="start" id="startScreen"><div class="panel"><h2>Parkour Spiel</h2><p>Schwereres Level 1 mit Leitern, Stacheln und iPhone-Knöpfen.</p><button class="ctrl" id="startBtn" style="width:140px;height:56px;font-size:20px">Start</button></div></div>
+<div class="countdown hidden" id="countdown"><div class="panel"><div id="countText" style="font-size:70px;font-weight:bold">3</div></div></div>
+<div class="game-over hidden" id="gameOver"><div class="panel"><h2 id="gameOverTitle">Geschafft!</h2><p id="gameOverText"></p><button class="ctrl" onclick="location.reload()" style="width:180px;height:56px;font-size:18px">Nochmal spielen</button></div></div>
+<div class="controls">
+  <div class="side">
+    <button class="ctrl" id="leftBtn">◀</button>
+    <button class="ctrl" id="rightBtn">▶</button>
+  </div>
+  <div class="jumpcol">
+    <button class="ctrl" id="upBtn">▲</button>
+    <button class="ctrl" id="downBtn">▼</button>
+  </div>
+</div>
+<script>
+const world = document.getElementById('world');
+const wrapper = document.getElementById('gameWrapper');
+const scoreEl = document.getElementById('score');
+const remainingEl = document.getElementById('remaining');
+const livesEl = document.getElementById('lives');
+const levelEl = document.getElementById('level');
+const infoEl = document.getElementById('info');
+const startScreen = document.getElementById('startScreen');
+const startBtn = document.getElementById('startBtn');
+const countdown = document.getElementById('countdown');
+const countText = document.getElementById('countText');
+const gameOver = document.getElementById('gameOver');
+const gameOverTitle = document.getElementById('gameOverTitle');
+const gameOverText = document.getElementById('gameOverText');
+
+let player = document.createElement('div'); player.className='player'; world.appendChild(player);
+let goalEl = null;
+let platforms=[], coins=[], obstacles=[], spikes=[], ladders=[], birds=[];
+let score=0, lives=3, level=1;
+let playerX=80, playerY=1660, velY=0, velX=0, gameActive=false, countdownActive=false;
+let keys = {left:false,right:false,up:false};
+let camX=0, camY=0;
+const gravity=0.42, moveSpeed=3.6, jumpPower=10.5, climbSpeed=3;
+let onLadder=false, touchingGoal=false, jumpsLeft=2, prevUpPressed=false, dropThroughTimer=0;
+
+
+const baseLevel = {
+  platforms:[
+    [0,1740,520,60],[620,1740,220,60],[930,1700,260,60],[1280,1640,210,60],[1570,1580,260,60],[1880,1510,180,60],
+    [80,1580,180,20],[320,1520,160,20],[560,1460,180,20],[800,1400,180,20],[1030,1340,160,20],[1250,1280,160,20],[1470,1210,160,20],[1700,1140,180,20],
+    [120,1320,130,20],[300,1250,140,20],[500,1180,140,20],[690,1110,130,20],[870,1040,130,20],[1060,980,130,20],[1240,920,160,20],[1450,860,150,20],
+    [150,1000,140,20],[360,930,140,20],[560,860,140,20],[770,790,140,20],[980,730,140,20],[1190,660,140,20],[1400,600,180,20]
+  ],
+  ladders:[
+    [150,1560,140],[390,1500,140],[610,1440,140],[855,1380,140],[1080,1320,140],[1300,1260,140],[1520,1190,140],[1760,1120,140],
+    [185,1300,200],[395,1230,200],[600,1160,200],[790,1090,200],[970,1020,200],[1160,960,200],[1365,900,200],
+    [210,980,190],[420,910,190],[620,840,190],[830,770,190],[1040,710,190],[1250,640,190]
+  ],
+  obstacles:[
+    [120,1558,22,22],[360,1498,22,22],[610,1438,22,22],[850,1378,22,22],[1075,1318,22,22],[1295,1258,22,22],[1515,1188,22,22],
+    [170,1298,22,22],[350,1228,22,22],[550,1158,22,22],[740,1088,22,22],[920,1018,22,22],[1110,958,22,22],[1290,898,22,22],
+    [210,978,22,22],[420,908,22,22],[620,838,22,22],[830,768,22,22],[1040,708,22,22]
+  ],
+  spikes:[
+    [525,1716],[545,1716],[565,1716],[845,1716],[865,1716],[885,1716],[1495,1616],[1515,1616],[1535,1616],[2065,1486],[2085,1486],
+    [260,1296],[280,1296],[445,1226],[465,1226],[640,1156],[660,1156],[835,1086],[855,1086],[1420,896],[1440,896],[1130,1716],[1150,1716],[1170,1716]
+  ],
+  coins:[
+    [110,1542],[180,1542],[340,1482],[410,1482],[590,1422],[660,1422],[830,1362],[900,1362],[1050,1302],[1120,1302],[1270,1242],[1340,1242],[1490,1172],[1560,1172],[1730,1102],[1800,1102],
+    [150,1282],[220,1282],[330,1212],[400,1212],[530,1142],[600,1142],[720,1072],[790,1072],[900,1002],[970,1002],[1090,942],[1160,942],[1260,882],[1330,882],
+    [180,962],[250,962],[390,892],[460,892],[590,822],[660,822],[800,752],[870,752],[1010,692],[1080,692],[1220,622],[1290,622],[1460,562],[1530,562]
+  ],
+  goal:[1640,520]
+};
+function cloneLevel(obj){ return JSON.parse(JSON.stringify(obj)); }
+function transformLevel(base, n){
+  const lvl = cloneLevel(base);
+  const lift = (n-1)*110;
+  const tighten = (n-1)*6;
+  lvl.platforms = lvl.platforms.map((p,i)=> [p[0], Math.max(160, p[1]-lift-(i%3)*8), Math.max(90, p[2]-(i%4===0 ? tighten:0)), p[3]]);
+  lvl.ladders = lvl.ladders.map((l,i)=> [l[0], Math.max(130, l[1]-lift-(i%2)*6), l[2] + (n>=3 ? 15:0)]);
+  lvl.obstacles = lvl.obstacles.map((o,i)=> [o[0], Math.max(130, o[1]-lift-(i%3)*8), 22 + (n>=4 && i%3===0 ? 4:0), o[3]]);
+  lvl.spikes = lvl.spikes.map((s,i)=> [s[0], Math.max(130, s[1]-lift-(i%4)*8)]);
+  lvl.coins = lvl.coins.map((c,i)=> [c[0], Math.max(90, c[1]-lift-(i%3)*8)]);
+  lvl.goal = [lvl.goal[0], Math.max(80, lvl.goal[1]-lift-20)];
+  if(n>=2){ lvl.spikes.push([710, Math.max(120, 960-lift)],[730, Math.max(120, 960-lift)]); }
+  if(n>=3){ lvl.obstacles.push([1580, Math.max(120, 1040-lift), 26, 22],[1740, Math.max(120, 980-lift), 26, 22]); }
+  if(n>=4){ lvl.spikes.push([980, Math.max(120, 690-lift)],[1000, Math.max(120, 690-lift)],[1020, Math.max(120, 690-lift)]); }
+  if(n>=5){ lvl.obstacles.push([1260, Math.max(120, 860-lift), 28, 22],[1410, Math.max(120, 800-lift), 28, 22]); }
+  if(n>=6){ lvl.spikes.push([1650, Math.max(120, 500-lift)],[1670, Math.max(120, 500-lift)]); lvl.obstacles.push([1860, Math.max(120, 920-lift), 30, 22]); }
+  return lvl;
+}
+const levels = [null, cloneLevel(baseLevel), transformLevel(baseLevel,2), transformLevel(baseLevel,3), transformLevel(baseLevel,4), transformLevel(baseLevel,5), transformLevel(baseLevel,6)];
+function makeDiv(cls,x,y,w,h){const d=document.createElement('div');d.className=cls;d.style.left=x+'px';d.style.top=y+'px';if(w)d.style.width=w+'px';if(h)d.style.height=h+'px';world.appendChild(d);return d}
+function buildLevel(){
+  const levelData = levels[level];
+  [...world.querySelectorAll('.platform,.coin,.obstacle,.spike,.ladder,.goal,.bird')].forEach(e=>e.remove());
+  platforms=[]; coins=[]; obstacles=[]; spikes=[]; ladders=[]; birds=[];
+  levelData.platforms.forEach((p,i)=>{makeDiv('platform',...p); platforms.push({x:p[0],y:p[1],w:p[2],h:p[3],solidGround:i===0})});
+  levelData.ladders.forEach(l=>{makeDiv('ladder',...l); ladders.push({x:l[0],y:l[1],w:l[2],h:l[2]?undefined:l[2]})});
+  // fix ladder push with explicit width/height
+  ladders=[]; [...world.querySelectorAll('.ladder')].forEach(e=>e.remove()); levelData.ladders.forEach(l=>{makeDiv('ladder',l[0],l[1],18,l[2]); ladders.push({x:l[0],y:l[1],w:18,h:l[2]})});
+  levelData.obstacles.forEach(o=>{makeDiv('obstacle',...o); obstacles.push({x:o[0],y:o[1],w:o[2],h:o[3]})});
+  levelData.spikes.forEach(s=>{let d=makeDiv('spike',s[0],s[1],0,0); spikes.push({x:s[0],y:s[1],w:20,h:24})});
+  levelData.coins.forEach(c=>{let el=makeDiv('coin',c[0],c[1],16,16); coins.push({x:c[0],y:c[1],w:16,h:16,el,collected:false})});
+  goalEl=makeDiv('goal',levelData.goal[0],levelData.goal[1],36,44);
+  updateRemaining();
+}
+function updateRemaining(){remainingEl.textContent = coins.filter(c=>!c.collected).length}
+function spawnBird(){
+  const y = 180 + Math.random()*1000;
+  const fromLeft = Math.random() > 0.5;
+  const x = fromLeft ? -60 : 2260;
+  const speed = fromLeft ? (2 + Math.random()*1.6) : -(2 + Math.random()*1.6);
+  const el = document.createElement('div');
+  el.className = 'bird';
+  if(speed < 0) el.style.transform = 'scaleX(-1)';
+  world.appendChild(el);
+  birds.push({x,y,w:34,h:20,speed,el});
+}
+function rects(a,b){return a.x < b.x+b.w && a.x+a.w > b.x && a.y < b.y+b.h && a.y+a.h > b.y}
+function resetPlayer(){playerX=80; playerY=1660; velX=0; velY=0; jumpsLeft=2; keys.up=false; keys.down=false; dropThroughTimer=0;}
+function loseLife(){lives--; livesEl.textContent=lives; if(lives<=0){gameActive=false; gameOver.classList.remove('hidden'); gameOverTitle.textContent='Game Over'; gameOverText.textContent='Du bist zu oft gestorben.';} else {resetPlayer(); infoEl.textContent='Von vorne gestartet!'; setTimeout(()=>infoEl.textContent='Sammle alle Münzen und erreiche dann das Ziel',900);} }
+function updateCamera(){
+  const vw = wrapper.clientWidth, vh = wrapper.clientHeight;
+  camX += ((playerX - vw*0.35) - camX)*0.14;
+  camY += ((playerY - vh*0.62) - camY)*0.14;
+  camX=Math.max(0,Math.min(camX,2200-vw)); camY=Math.max(0,Math.min(camY,1800-vh));
+  world.style.transform=`translate(${-camX}px,${-camY}px)`;
+}
+function startCountdown(){countdownActive=true; gameActive=false; countdown.classList.remove('hidden'); let n=3; countText.textContent=n; const t=setInterval(()=>{n--; if(n<=0){clearInterval(t); countdown.classList.add('hidden'); countdownActive=false; gameActive=true;} else countText.textContent=n;},1000)}
+function onLadderNow(){ return ladders.find(l=> playerX + 26 > l.x && playerX < l.x + l.w && playerY + 34 > l.y && playerY < l.y + l.h + 12); }
+function jump(){ if(countdownActive || !gameActive) return; const ladderNow = onLadderNow(); if(ladderNow){ velY = -jumpPower; onLadder = false; keys.up = false; jumpsLeft = 1; playerY = playerY - 6; return; } if(jumpsLeft > 0){ velY = -jumpPower; jumpsLeft--; } }
+function allCoinsCollected(){ return coins.every(c=>c.collected); }
+
+setInterval(()=>{ if(gameActive && !countdownActive && birds.length < 4 && Math.random() < 0.7) spawnBird(); }, 2600);
+function update(){
+  if(dropThroughTimer > 0) dropThroughTimer--;
+  const standingPlatformTop = platforms.find(p => playerX + 26 > p.x && playerX < p.x + p.w && Math.abs((playerY + 34) - p.y) <= 6);
+  const ladderAtFeet = ladders.find(l => playerX + 26 > l.x && playerX < l.x + l.w && Math.abs((playerY + 34) - l.y) <= 10);
+  if(keys.down && standingPlatformTop && !standingPlatformTop.solidGround && !ladderAtFeet && !onLadder && dropThroughTimer <= 0){ playerY += 8; velY = 2; dropThroughTimer = 18; }
+
+  if(!gameActive || countdownActive) { updateCamera(); render(); return; }
+
+  velX = keys.left ? -moveSpeed : keys.right ? moveSpeed : 0;
+  playerX += velX;
+
+  let ladder = onLadderNow();
+  onLadder = !!ladder && velY >= 0;
+
+  if(onLadder){
+    const ladderTop = ladder.y;
+    const atTop = playerY <= ladderTop - 10;
+    const standingOnTop = platforms.some(pl => playerX + 26 > pl.x && playerX < pl.x + pl.w && Math.abs((playerY + 34) - pl.y) <= 6 && ladder.x + ladder.w > pl.x && ladder.x < pl.x + pl.w);
+    const upJustPressed = keys.up && !prevUpPressed;
+    if((atTop || standingOnTop) && upJustPressed){ jump(); }
+    else {
+      if(keys.up){ playerY -= climbSpeed; velY = 0; }
+      if(keys.down){ playerY += climbSpeed; velY = 0; }
+      if(!keys.up && !keys.down){ velY = 0; }
+    }
+  } else {
+    velY += gravity;
+    playerY += velY;
+  }
+
+  for(const p of platforms){
+    const r={x:playerX,y:playerY,w:26,h:34};
+    if(dropThroughTimer <= 0 && !onLadder && rects(r,p) && velY>=0 && playerY+34-velY <= p.y+8){
+      playerY = p.y-34; velY = 0; jumpsLeft = 2;
+    }
+  }
+
+  const pr={x:playerX,y:playerY,w:26,h:34};
+  for(const s of spikes){ if(rects(pr,s)) { loseLife(); prevUpPressed = keys.up; updateCamera(); render(); return; } }
+  for(const o of obstacles){ if(rects(pr,o)) { loseLife(); prevUpPressed = keys.up; updateCamera(); render(); return; } }
+  if(playerY > 1780){ loseLife(); prevUpPressed = keys.up; updateCamera(); render(); return; }
+
+  for(const c of coins){ if(!c.collected && rects(pr,c)){ c.collected=true; c.el.style.display='none'; score++; scoreEl.textContent=score; updateRemaining(); } }
+  for(let i=birds.length-1;i>=0;i--){ const b=birds[i]; b.x += b.speed; b.el.style.left=b.x+'px'; b.el.style.top=b.y+'px'; if(rects(pr,b)){ loseLife(); prevUpPressed = keys.up; updateCamera(); render(); return; } if(b.x < -120 || b.x > 2320){ b.el.remove(); birds.splice(i,1); } }
+
+  const goalData = levels[level].goal;
+  if(rects(pr,{x:goalData[0],y:goalData[1],w:36,h:44})){
+    if(allCoinsCollected()){
+      if(level < 6){
+        level++;
+        levelEl.textContent=level;
+        buildLevel();
+        resetPlayer();
+        startCountdown();
+        infoEl.textContent='Level '+level+' startet';
+        setTimeout(()=>infoEl.textContent='Sammle alle Münzen und erreiche dann das Ziel',1200);
+      } else {
+        gameActive=false;
+        gameOver.classList.remove('hidden');
+        gameOverTitle.textContent='Geschafft!';
+        gameOverText.textContent='Du hast alle 6 schweren Level geschafft.';
+      }
+    } else {
+      goalEl.style.background='#ff5555';
+      setTimeout(()=>goalEl.style.background='#20c95a',200);
+    }
+  }
+
+  playerX=Math.max(0,Math.min(playerX,2174));
+  playerY=Math.max(0,Math.min(playerY,1766));
+  prevUpPressed = keys.up;
+  updateCamera(); render();
+}
+function render(){ player.style.left=playerX+'px'; player.style.top=playerY+'px'; }
+function loop(){ update(); requestAnimationFrame(loop); }
+
+function bindHold(btn, key){
+  btn.addEventListener('touchstart', e=>{e.preventDefault(); keys[key]=true;}, {passive:false});
+  btn.addEventListener('touchend', e=>{e.preventDefault(); keys[key]=false;}, {passive:false});
+  btn.addEventListener('touchcancel', e=>{e.preventDefault(); keys[key]=false;}, {passive:false});
+  btn.addEventListener('mousedown', ()=>keys[key]=true);
+  btn.addEventListener('mouseup', ()=>keys[key]=false);
+  btn.addEventListener('mouseleave', ()=>keys[key]=false);
+}
+bindHold(document.getElementById('leftBtn'),'left');
+bindHold(document.getElementById('rightBtn'),'right');
+document.getElementById('upBtn').addEventListener('touchstart', e=>{e.preventDefault(); const ladder=onLadderNow(); if(ladder){ keys.up=true; } else { jump(); } }, {passive:false});
+document.getElementById('upBtn').addEventListener('touchend', e=>{e.preventDefault(); keys.up=false;}, {passive:false});
+document.getElementById('upBtn').addEventListener('mousedown', ()=>{ const ladder=onLadderNow(); if(ladder){ keys.up=true; } else { jump(); } });
+document.getElementById('upBtn').addEventListener('mouseup', ()=>keys.up=false);
+bindHold(document.getElementById('downBtn'),'down');
+window.addEventListener('keydown', e=>{ if(e.key==='ArrowLeft'||e.key==='a') keys.left=true; if(e.key==='ArrowRight'||e.key==='d') keys.right=true; if(e.key==='ArrowUp'||e.key==='w'){ if(onLadderNow()) keys.up=true; else jump(); } if(e.key==='ArrowDown'||e.key==='s') keys.down=true; if(e.key===' ') jump(); });
+window.addEventListener('keyup', e=>{ if(e.key==='ArrowLeft'||e.key==='a') keys.left=false; if(e.key==='ArrowRight'||e.key==='d') keys.right=false; if(e.key==='ArrowUp'||e.key==='w') keys.up=false; if(e.key==='ArrowDown'||e.key==='s') keys.down=false; });
+let gameStarted = false;
+startBtn.addEventListener('click', ()=>{
+  if(gameStarted) return;
+  gameStarted = true;
+  startScreen.classList.add('hidden');
+  buildLevel();
+  resetPlayer();
+  render();
+  gameActive = false;
+  startCountdown();
+  loop();
+});
+</script>
+</body>
+</html>
